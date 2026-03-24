@@ -1,0 +1,393 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ==========================================
+// Enums
+// ==========================================
+
+enum UserRole {
+  distributor
+  admin
+  super_admin
+}
+
+enum TierLevel {
+  bronze
+  silver
+  gold
+  platinum
+  diamond
+}
+
+enum RewardStatus {
+  pending
+  approved
+  rejected
+  claimed
+  expired
+}
+
+enum PostStatus {
+  pending
+  approved
+  rejected
+}
+
+enum UploadStatus {
+  processing
+  completed
+  failed
+}
+
+enum DocumentType {
+  pan
+  aadhaar
+  passport
+  gst
+}
+
+enum DbrCategory {
+  excellent
+  good
+  average
+  below_average
+  poor
+}
+
+// ==========================================
+// Models
+// ==========================================
+
+model Region {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @unique @db.VarChar(100)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  branches     Branch[]
+  distributors DistributorProfile[]
+
+  @@map("regions")
+}
+
+model Branch {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @db.VarChar(100)
+  regionId  String   @map("region_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  region       Region               @relation(fields: [regionId], references: [id])
+  distributors DistributorProfile[]
+
+  @@unique([name, regionId])
+  @@map("branches")
+}
+
+model DistributorProfile {
+  id              String    @id @db.Uuid
+  name            String    @db.VarChar(200)
+  phone           String    @unique @db.VarChar(15)
+  email           String?   @db.VarChar(200)
+  role            UserRole  @default(distributor)
+  distributorCode String?   @unique @map("distributor_code") @db.VarChar(50)
+  firmName        String?   @map("firm_name") @db.VarChar(200)
+  regionId        String?   @map("region_id") @db.Uuid
+  branchId        String?   @map("branch_id") @db.Uuid
+  currentTier     TierLevel @default(bronze) @map("current_tier")
+  profilePhotoUrl String?   @map("profile_photo_url")
+  fcmToken        String?   @map("fcm_token")
+  isActive        Boolean   @default(true) @map("is_active")
+  onboardedAt     DateTime? @map("onboarded_at") @db.Timestamptz()
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  region    Region? @relation(fields: [regionId], references: [id])
+  branch    Branch? @relation(fields: [branchId], references: [id])
+
+  documents       DistributorDocument[]
+  scores          Score[]
+  compositeScores CompositeScore[]
+  rewardClaims    RewardClaim[]
+  communityPosts  CommunityPost[]
+  postLikes       CommunityPostLike[]
+  notifications   Notification[]
+  transactions    Transaction[]
+  excelUploads    ExcelUpload[]
+
+  // Self-referential for document verification and claim review
+  verifiedDocuments DistributorDocument[] @relation("DocumentVerifier")
+  reviewedClaims    RewardClaim[]         @relation("ClaimReviewer")
+  reviewedPosts     CommunityPost[]       @relation("PostReviewer")
+
+  @@index([regionId])
+  @@index([branchId])
+  @@index([currentTier])
+  @@index([phone])
+  @@map("distributor_profiles")
+}
+
+model DistributorDocument {
+  id             String       @id @default(uuid()) @db.Uuid
+  distributorId  String       @map("distributor_id") @db.Uuid
+  documentType   DocumentType @map("document_type")
+  documentNumber String?      @map("document_number") @db.VarChar(50)
+  fileUrl        String       @map("file_url")
+  isVerified     Boolean      @default(false) @map("is_verified")
+  verifiedAt     DateTime?    @map("verified_at") @db.Timestamptz()
+  verifiedBy     String?      @map("verified_by") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  distributor DistributorProfile  @relation(fields: [distributorId], references: [id], onDelete: Cascade)
+  verifier    DistributorProfile? @relation("DocumentVerifier", fields: [verifiedBy], references: [id])
+
+  @@unique([distributorId, documentType])
+  @@map("distributor_documents")
+}
+
+model ScoreDimension {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique @db.VarChar(100)
+  weight      Decimal  @db.Decimal(5, 2)
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  scores Score[]
+
+  @@map("score_dimensions")
+}
+
+model ScoreCycle {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @db.VarChar(100)
+  startDate DateTime @map("start_date") @db.Date
+  endDate   DateTime @map("end_date") @db.Date
+  isActive  Boolean  @default(false) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  scores          Score[]
+  compositeScores CompositeScore[]
+
+  @@unique([startDate, endDate])
+  @@map("score_cycles")
+}
+
+model Score {
+  id              String   @id @default(uuid()) @db.Uuid
+  distributorId   String   @map("distributor_id") @db.Uuid
+  cycleId         String   @map("cycle_id") @db.Uuid
+  dimensionId     String   @map("dimension_id") @db.Uuid
+  rawValue        Decimal  @default(0) @map("raw_value") @db.Decimal(15, 2)
+  normalizedScore Decimal  @default(0) @map("normalized_score") @db.Decimal(5, 2)
+  weightedScore   Decimal  @default(0) @map("weighted_score") @db.Decimal(5, 2)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  distributor DistributorProfile @relation(fields: [distributorId], references: [id], onDelete: Cascade)
+  cycle       ScoreCycle         @relation(fields: [cycleId], references: [id])
+  dimension   ScoreDimension     @relation(fields: [dimensionId], references: [id])
+
+  @@unique([distributorId, cycleId, dimensionId])
+  @@index([distributorId])
+  @@index([cycleId])
+  @@index([distributorId, cycleId])
+  @@map("scores")
+}
+
+model CompositeScore {
+  id           String      @id @default(uuid()) @db.Uuid
+  distributorId String     @map("distributor_id") @db.Uuid
+  cycleId      String      @map("cycle_id") @db.Uuid
+  totalScore   Decimal     @default(0) @map("total_score") @db.Decimal(5, 2)
+  tier         TierLevel   @default(bronze)
+  nationalRank Int?        @map("national_rank")
+  regionalRank Int?        @map("regional_rank")
+  branchRank   Int?        @map("branch_rank")
+  dbrCategory  DbrCategory? @map("dbr_category")
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  distributor DistributorProfile @relation(fields: [distributorId], references: [id], onDelete: Cascade)
+  cycle       ScoreCycle         @relation(fields: [cycleId], references: [id])
+
+  @@unique([distributorId, cycleId])
+  @@index([cycleId])
+  @@index([totalScore(sort: Desc)])
+  @@index([cycleId, nationalRank])
+  @@map("composite_scores")
+}
+
+model RewardCycle {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @db.VarChar(200)
+  startDate DateTime @map("start_date") @db.Date
+  endDate   DateTime @map("end_date") @db.Date
+  isActive  Boolean  @default(false) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  milestones RewardMilestone[]
+  claims     RewardClaim[]
+
+  @@map("reward_cycles")
+}
+
+model RewardMilestone {
+  id                String    @id @default(uuid()) @db.Uuid
+  cycleId           String    @map("cycle_id") @db.Uuid
+  name              String    @db.VarChar(200)
+  description       String?
+  targetScore       Decimal?  @map("target_score") @db.Decimal(5, 2)
+  targetTier        TierLevel? @map("target_tier")
+  rewardDescription String    @map("reward_description")
+  rewardValue       Decimal?  @map("reward_value") @db.Decimal(10, 2)
+  imageUrl          String?   @map("image_url")
+  sortOrder         Int       @default(0) @map("sort_order")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  cycle  RewardCycle   @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  claims RewardClaim[]
+
+  @@map("reward_milestones")
+}
+
+model RewardClaim {
+  id              String       @id @default(uuid()) @db.Uuid
+  distributorId   String       @map("distributor_id") @db.Uuid
+  milestoneId     String       @map("milestone_id") @db.Uuid
+  cycleId         String       @map("cycle_id") @db.Uuid
+  status          RewardStatus @default(pending)
+  claimedAt       DateTime     @default(now()) @map("claimed_at") @db.Timestamptz()
+  reviewedAt      DateTime?    @map("reviewed_at") @db.Timestamptz()
+  reviewedBy      String?      @map("reviewed_by") @db.Uuid
+  rejectionReason String?      @map("rejection_reason")
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  distributor DistributorProfile @relation(fields: [distributorId], references: [id], onDelete: Cascade)
+  milestone   RewardMilestone    @relation(fields: [milestoneId], references: [id])
+  cycle       RewardCycle        @relation(fields: [cycleId], references: [id])
+  reviewer    DistributorProfile? @relation("ClaimReviewer", fields: [reviewedBy], references: [id])
+
+  @@unique([distributorId, milestoneId, cycleId])
+  @@index([distributorId])
+  @@index([status])
+  @@map("reward_claims")
+}
+
+model CommunityPost {
+  id              String     @id @default(uuid()) @db.Uuid
+  authorId        String     @map("author_id") @db.Uuid
+  content         String?
+  imageUrl        String?    @map("image_url")
+  videoUrl        String?    @map("video_url")
+  status          PostStatus @default(pending)
+  likesCount      Int        @default(0) @map("likes_count")
+  reviewedAt      DateTime?  @map("reviewed_at") @db.Timestamptz()
+  reviewedBy      String?    @map("reviewed_by") @db.Uuid
+  rejectionReason String?    @map("rejection_reason")
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  author   DistributorProfile  @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  reviewer DistributorProfile? @relation("PostReviewer", fields: [reviewedBy], references: [id])
+  likes    CommunityPostLike[]
+
+  @@index([authorId])
+  @@index([status])
+  @@index([createdAt(sort: Desc)])
+  @@map("community_posts")
+}
+
+model CommunityPostLike {
+  id        String   @id @default(uuid()) @db.Uuid
+  postId    String   @map("post_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  post CommunityPost      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user DistributorProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId])
+  @@map("community_post_likes")
+}
+
+model Product {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @db.VarChar(200)
+  description String?
+  category    String?  @db.VarChar(100)
+  imageUrl    String?  @map("image_url")
+  brochureUrl String?  @map("brochure_url")
+  isActive    Boolean  @default(true) @map("is_active")
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  transactions Transaction[]
+
+  @@map("products")
+}
+
+model Notification {
+  id            String    @id @default(uuid()) @db.Uuid
+  distributorId String    @map("distributor_id") @db.Uuid
+  title         String    @db.VarChar(200)
+  body          String
+  type          String    @db.VarChar(50)
+  data          Json?     @db.JsonB
+  readAt        DateTime? @map("read_at") @db.Timestamptz()
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  distributor DistributorProfile @relation(fields: [distributorId], references: [id], onDelete: Cascade)
+
+  @@index([distributorId])
+  @@map("notifications")
+}
+
+model ExcelUpload {
+  id            String       @id @default(uuid()) @db.Uuid
+  uploadedBy    String       @map("uploaded_by") @db.Uuid
+  fileName      String       @map("file_name") @db.VarChar(500)
+  fileUrl       String       @map("file_url")
+  uploadType    String       @map("upload_type") @db.VarChar(50)
+  status        UploadStatus @default(processing)
+  totalRows     Int?         @map("total_rows")
+  processedRows Int?         @default(0) @map("processed_rows")
+  errorRows     Int?         @default(0) @map("error_rows")
+  errorDetails  Json?        @map("error_details") @db.JsonB
+  startedAt     DateTime     @default(now()) @map("started_at") @db.Timestamptz()
+  completedAt   DateTime?    @map("completed_at") @db.Timestamptz()
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz()
+
+  uploader     DistributorProfile @relation(fields: [uploadedBy], references: [id])
+  transactions Transaction[]
+
+  @@map("excel_uploads")
+}
+
+model Transaction {
+  id              String   @id @default(uuid()) @db.Uuid
+  distributorId   String   @map("distributor_id") @db.Uuid
+  uploadId        String?  @map("upload_id") @db.Uuid
+  transactionDate DateTime @map("transaction_date") @db.Date
+  productId       String?  @map("product_id") @db.Uuid
+  quantity        Int      @default(0)
+  amount          Decimal  @default(0) @db.Decimal(15, 2)
+  invoiceNumber   String?  @map("invoice_number") @db.VarChar(100)
+  metadata        Json?    @db.JsonB
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  distributor DistributorProfile @relation(fields: [distributorId], references: [id])
+  upload      ExcelUpload?       @relation(fields: [uploadId], references: [id])
+  product     Product?           @relation(fields: [productId], references: [id])
+
+  @@index([distributorId])
+  @@index([transactionDate])
+  @@map("transactions")
+}
